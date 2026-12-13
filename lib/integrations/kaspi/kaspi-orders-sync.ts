@@ -7,6 +7,7 @@ import type {
   KaspiOrder,
   KaspiOrderState,
 } from "@/lib/integrations/kaspi/types";
+import { DAY_MS } from "@/lib/dashboard/date-range";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 const KASPI_STATES: KaspiOrderState[] = [
@@ -95,13 +96,15 @@ async function getOrderItems(
       error,
     );
 
-    return [];
+    return null;
   }
 }
 
 async function mapKaspiOrder(
   order: KaspiOrder,
   productNameCache: Map<string, string>,
+  existingItems: unknown,
+  history: boolean,
 ) {
   const attributes = order.attributes;
   const recipient = attributes.recipient ?? attributes.customer;
@@ -111,7 +114,9 @@ async function mapKaspiOrder(
     getPersonName(attributes.customer) ||
     null;
 
-  const items = await getOrderItems(order.id, productNameCache);
+  const items = history && Array.isArray(existingItems) && existingItems.length > 0
+    ? existingItems
+    : (await getOrderItems(order.id, productNameCache)) ?? existingItems ?? [];
 
   return {
     sales_channel: "kaspi",
@@ -146,57 +151,45 @@ async function mapKaspiOrder(
   };
 }
 
-export async function syncKaspiOrders() {
+export async function syncKaspiOrders(window?: { dateFrom: Date; dateTo: Date }) {
   const supabase = createSupabaseAdminClient();
-
-  const dateTo = new Date();
-  const dateFrom = new Date();
-
-  dateFrom.setDate(dateFrom.getDate() - 14);
-
+  const dateTo = window?.dateTo ?? new Date();
+  const dateFrom = window?.dateFrom ?? new Date(dateTo.getTime() - 14 * DAY_MS + 1);
   const productNameCache = new Map<string, string>();
+  const orders = new Map<string, KaspiOrder>();
 
-  let received = 0;
-  let saved = 0;
-
+  // Query the archive last so an order that moves there mid-sync is saved in its newer state.
   for (const state of KASPI_STATES) {
-    const orders = await getAllKaspiOrdersByState(
-      state,
-      dateFrom,
-      dateTo,
-    );
-
-    received += orders.length;
-
-    if (orders.length === 0) {
-      continue;
+    for (const order of await getAllKaspiOrdersByState(state, dateFrom, dateTo)) {
+      orders.set(order.id, order);
     }
-
-    const rows = await mapWithConcurrency(
-      orders,
-      ENTRY_SYNC_CONCURRENCY,
-      (order) => mapKaspiOrder(order, productNameCache),
-    );
-
-    const { data, error } = await supabase
-      .from("sales_orders")
-      .upsert(rows, {
-        onConflict: "sales_channel,external_id",
-      })
-      .select("id");
-
-    if (error) {
-      throw new Error(
-        `Ошибка сохранения заказов ${state}: ${error.message}`,
-      );
-    }
-
-    saved += data?.length ?? 0;
   }
 
-  return {
-    received,
-    saved,
-    syncedAt: new Date().toISOString(),
-  };
+  const orderList = [...orders.values()];
+  const batchSize = 100;
+  let saved = 0;
+
+  for (let first = 0; first < orderList.length; first += batchSize) {
+    const batch = orderList.slice(first, first + batchSize);
+    const { data: existing, error: readError } = await supabase.from("sales_orders")
+      .select("external_id, items")
+      .eq("sales_channel", "kaspi")
+      .in("external_id", batch.map((order) => order.id));
+
+    if (readError) throw new Error(`Не удалось прочитать состав заказов: ${readError.message}`);
+
+    const existingItems = new Map(existing.map((row) => [row.external_id, row.items]));
+    const rows = await mapWithConcurrency(batch, ENTRY_SYNC_CONCURRENCY, (order) =>
+      mapKaspiOrder(order, productNameCache, existingItems.get(order.id), Boolean(window)),
+    );
+
+    const { data, error } = await supabase.from("sales_orders")
+      .upsert(rows, { onConflict: "sales_channel,external_id" })
+      .select("id");
+
+    if (error) throw new Error(`Не удалось сохранить заказы: ${error.message}`);
+    saved += data.length;
+  }
+
+  return { received: orderList.length, saved, syncedAt: new Date().toISOString() };
 }

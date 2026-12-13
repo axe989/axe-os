@@ -40,11 +40,15 @@ type RenderGroup = {
 type AttentionWidgetProps = {
   notPurchased: AttentionGroup;
   negativeMargin: AttentionGroup;
+  notPurchasedHref: string;
+  negativeMarginHref: string;
 };
 
 export default function AttentionWidget({
   notPurchased,
   negativeMargin,
+  notPurchasedHref,
+  negativeMarginHref,
 }: AttentionWidgetProps) {
   const groups: RenderGroup[] = [
     {
@@ -55,7 +59,7 @@ export default function AttentionWidget({
       totalCount: notPurchased.totalCount,
       items: notPurchased.items,
       metric: (order) => formatMoney(order.sale_amount),
-      showAllHref: "/orders?filter=not_purchased",
+      showAllHref: notPurchasedHref,
     },
     {
       key: "negative-margin",
@@ -65,6 +69,7 @@ export default function AttentionWidget({
       totalCount: negativeMargin.totalCount,
       items: negativeMargin.items,
       metric: (order) => formatMoney(order.profit),
+      showAllHref: negativeMarginHref,
     },
   ];
 

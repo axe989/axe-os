@@ -34,7 +34,7 @@
  * unwound, even if it was handed to a courier before the cancellation.
  */
 
-const IN_TRANSIT_PIPELINE_STATES = ["DELIVERY", "KASPI_DELIVERY", "PICKUP"];
+export const IN_TRANSIT_PIPELINE_STATES = ["DELIVERY", "KASPI_DELIVERY", "PICKUP"];
 const CANCELLED_DISPOSITIONS = ["CANCELLED", "CANCELLING", "RETURNED"];
 const COMPLETED_DISPOSITION = "COMPLETED";
 

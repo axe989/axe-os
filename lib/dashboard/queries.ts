@@ -1,6 +1,5 @@
-import { createSupabaseAdminClient } from "@/lib/supabase/server";
-import { isOrderInTransit } from "@/lib/orders/status";
-import type { DateRange } from "./date-range";
+import { isKaspiOrderInTransit, readKaspiOrders } from "@/lib/orders/queries";
+import { DAY_MS, formatDateInput, parseAlmatyDate, type DateRange } from "./date-range";
 
 export type DashboardOrder = {
   id: string;
@@ -23,6 +22,7 @@ export type DashboardOrder = {
   items: unknown;
   purchased: boolean | null;
   profit: number | string | null;
+  purchase_price: number | string | null;
   margin: number | string | null;
 };
 
@@ -37,7 +37,50 @@ const RECENT_ORDERS_LIMIT = 8;
 // a "show all" link. totalCount below is always the true count and must
 // never be replaced by this display cap.
 const ATTENTION_DISPLAY_LIMIT = 8;
-const ORDERS_QUERY_LIMIT = 1000;
+const DASHBOARD_COLUMNS = "id, external_code, external_status, status, courier_handover_at, order_date, customer_name, sale_amount, delivery_type, items, purchased, profit, purchase_price, margin";
+const TRANSIT_COLUMNS = "status, external_status, courier_handover_at, sale_amount";
+
+export type OrderMonth = {
+  key: string;
+  from: Date;
+  to: Date;
+  count: number;
+  completed: number;
+  cancelled: number;
+  returned: number;
+  completedAmount: number;
+};
+
+function summarizeMonths(orders: DashboardOrder[], range: DateRange) {
+  const months = new Map<string, OrderMonth>();
+
+  for (const order of orders) {
+    const key = formatDateInput(new Date(order.order_date)).slice(0, 7);
+    let month = months.get(key);
+    if (!month) {
+      const firstDay = parseAlmatyDate(key + "-01")!;
+      const nextMonth = new Date(firstDay.getTime() + 32 * DAY_MS);
+      const lastMoment = parseAlmatyDate(formatDateInput(nextMonth).slice(0, 7) + "-01")!.getTime() - 1;
+      month = {
+        key,
+        from: firstDay > range.from ? firstDay : range.from,
+        to: new Date(Math.min(lastMoment, range.to.getTime())),
+        count: 0, completed: 0, cancelled: 0, returned: 0, completedAmount: 0,
+      };
+      months.set(key, month);
+    }
+
+    month.count += 1;
+    if (order.external_status === RECEIVED_STATUS) {
+      month.completed += 1;
+      month.completedAmount += Number(order.sale_amount ?? 0);
+    }
+    if (order.external_status === CANCELLED_STATUS) month.cancelled += 1;
+    if (order.external_status === "RETURNED") month.returned += 1;
+  }
+
+  return [...months.values()];
+}
 
 export type AttentionGroup = {
   totalCount: number;
@@ -49,12 +92,12 @@ export type DashboardData = {
   orderCount: number;
   profit: number;
   margin: number;
+  withPurchasePriceCount: number;
   pendingPurchaseCount: number;
-  transitCount: number;
-  transitAmount: number;
   receivedCount: number;
   averageReceivedCheck: number;
   recentOrders: DashboardOrder[];
+  months: OrderMonth[];
   attention: {
     notPurchased: AttentionGroup;
     negativeMargin: AttentionGroup;
@@ -65,27 +108,26 @@ export type DashboardResult =
   | { data: DashboardData; error?: undefined }
   | { data?: undefined; error: string };
 
+type TransitRow = Pick<DashboardOrder, "status" | "external_status" | "courier_handover_at" | "sale_amount">;
+
+export async function getTransitTotals() {
+  const orders = (await readKaspiOrders<TransitRow>(TRANSIT_COLUMNS, "transit")).filter(isKaspiOrderInTransit);
+  return {
+    count: orders.length,
+    amount: orders.reduce((sum, order) => sum + Number(order.sale_amount ?? 0), 0),
+  };
+}
+
 export async function getDashboardData(
   range: DateRange,
 ): Promise<DashboardResult> {
-  const supabase = createSupabaseAdminClient();
+  let orders: DashboardOrder[];
 
-  const { data, error } = await supabase
-    .from("sales_orders")
-    .select(
-      "id, external_code, external_status, status, courier_handover_at, order_date, customer_name, sale_amount, delivery_type, items, purchased, profit, margin",
-    )
-    .eq("sales_channel", "kaspi")
-    .gte("order_date", range.from.toISOString())
-    .lte("order_date", range.to.toISOString())
-    .order("order_date", { ascending: false })
-    .limit(ORDERS_QUERY_LIMIT);
-
-  if (error) {
-    return { error: error.message };
+  try {
+    orders = await readKaspiOrders<DashboardOrder>(DASHBOARD_COLUMNS, range);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Ошибка загрузки заказов" };
   }
-
-  const orders = (data ?? []) as unknown as DashboardOrder[];
 
   const activeOrders = orders.filter(
     (order) => order.external_status !== CANCELLED_STATUS,
@@ -105,19 +147,6 @@ export async function getDashboardData(
 
   const pendingPurchaseOrders = activeOrders.filter(
     (order) => !order.purchased,
-  );
-
-  const transitOrders = activeOrders.filter((order) =>
-    isOrderInTransit({
-      kaspiState: order.status,
-      kaspiDisposition: order.external_status,
-      courierHandoverAt: order.courier_handover_at,
-    }),
-  );
-
-  const transitAmount = transitOrders.reduce(
-    (sum, order) => sum + Number(order.sale_amount ?? 0),
-    0,
   );
 
   const receivedOrders = orders.filter(
@@ -142,12 +171,12 @@ export async function getDashboardData(
       orderCount: orders.length,
       profit,
       margin,
+      withPurchasePriceCount: activeOrders.filter((order) => Number(order.purchase_price ?? 0) > 0).length,
       pendingPurchaseCount: pendingPurchaseOrders.length,
-      transitCount: transitOrders.length,
-      transitAmount,
       receivedCount: receivedOrders.length,
       averageReceivedCheck,
       recentOrders: orders.slice(0, RECENT_ORDERS_LIMIT),
+      months: summarizeMonths(orders, range),
       attention: {
         notPurchased: {
           totalCount: pendingPurchaseOrders.length,

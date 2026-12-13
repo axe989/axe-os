@@ -36,6 +36,7 @@ export const ORDER_STATUS_LABELS: Record<string, string> = {
   SIGN_REQUIRED: "Требуется подпись",
   ARCHIVE: "Архив",
   RETURNED: "Возврат",
+  KASPI_DELIVERY_RETURN_REQUESTED: "Ожидает возврата",
   CANCELLING: "Отменяется",
 };
 

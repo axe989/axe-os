@@ -50,9 +50,10 @@ function itemsSummary(order: DashboardOrder, maxVisible = 2) {
 
 type RecentOrdersProps = {
   orders: DashboardOrder[];
+  ordersHref: string;
 };
 
-export default function RecentOrders({ orders }: RecentOrdersProps) {
+export default function RecentOrders({ orders, ordersHref }: RecentOrdersProps) {
   return (
     <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="mb-4 flex items-center justify-between">
@@ -61,7 +62,7 @@ export default function RecentOrders({ orders }: RecentOrdersProps) {
         </h2>
 
         <Link
-          href="/orders"
+          href={ordersHref}
           className="flex items-center gap-1 text-sm font-medium text-blue-600 hover:text-blue-700"
         >
           Все заказы
