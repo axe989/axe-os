@@ -20,6 +20,13 @@ describe("Kaspi order history dates in Almaty", () => {
     expect(windows.at(-1)?.dateTo).toEqual(now);
   });
 
+  it("resumes at a partially processed period in batches of at most seven days", () => {
+    const windows = kaspiHistoryWindows(now, "2026-06-04");
+    expect(windows[0]).toEqual({ from: "2026-06-04", to: "2026-06-10" });
+    expect(windows[1]).toEqual({ from: "2026-06-11", to: "2026-06-17" });
+    expect(windows.at(-1)?.to).toBe("2026-12-13");
+  });
+
   it("rejects invalid dates and ranges outside the supported history", () => {
     expect(parseKaspiHistoryWindow("2026-01-01", "2026-01-15", now)).toBeNull();
     expect(parseKaspiHistoryWindow("2026-02-30", "2026-03-05", now)).toBeNull();

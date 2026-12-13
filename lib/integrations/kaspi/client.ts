@@ -26,6 +26,7 @@ export async function kaspiRequest<T>(
       "X-Auth-Token": token,
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(25_000),
   });
 
   if (!response.ok) {

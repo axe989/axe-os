@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { HISTORY_START } from "@/lib/dashboard/date-range";
 import { kaspiHistoryWindows, type HistoryWindow } from "@/lib/integrations/kaspi/history";
 
 type SyncResult = {
@@ -22,6 +23,7 @@ async function requestSync(window?: HistoryWindow) {
   const response = await fetch("/api/kaspi/sync" + params, {
     method: "POST",
     credentials: "same-origin",
+    signal: AbortSignal.timeout(75_000),
   });
 
   if (response.redirected) throw new Error("Войдите в AXE OS и повторите загрузку");
@@ -32,7 +34,13 @@ async function requestSync(window?: HistoryWindow) {
   return result;
 }
 
-export default function SyncKaspiButton({ showHistory = false }: { showHistory?: boolean }) {
+export default function SyncKaspiButton({
+  showHistory = false,
+  historyFrom = HISTORY_START,
+}: {
+  showHistory?: boolean;
+  historyFrom?: string;
+}) {
   const router = useRouter();
   const [loading, setLoading] = useState<"recent" | "history" | null>(null);
   const [message, setMessage] = useState("");
@@ -56,7 +64,7 @@ export default function SyncKaspiButton({ showHistory = false }: { showHistory?:
   async function handleHistory() {
     let progress = canResume && history
       ? history
-      : { windows: kaspiHistoryWindows(), completed: 0, saved: 0 };
+      : { windows: kaspiHistoryWindows(new Date(), historyFrom), completed: 0, saved: 0 };
     setHistory(progress);
     setLoading("history");
 
@@ -75,7 +83,9 @@ export default function SyncKaspiButton({ showHistory = false }: { showHistory?:
       setMessage(`История обновлена. Обработано записей ${progress.saved}.`);
     } catch (error) {
       const window = progress.windows[progress.completed];
-      const detail = error instanceof Error ? error.message : "Ошибка синхронизации Kaspi";
+      const detail = error instanceof Error && error.name === "TimeoutError"
+        ? "Kaspi не ответил вовремя. Повторите загрузку периода."
+        : error instanceof Error ? error.message : "Ошибка синхронизации Kaspi";
       setMessage(`Загрузка остановилась на ${window.from} — ${window.to}. ${detail}`);
     } finally {
       setLoading(null);
@@ -93,7 +103,9 @@ export default function SyncKaspiButton({ showHistory = false }: { showHistory?:
           <button type="button" onClick={handleHistory} disabled={loading !== null} className="api-link">
             {loading === "history"
               ? "Загрузка истории…"
-              : canResume ? "Продолжить загрузку" : "Загрузить историю с 01.01.2026"}
+              : canResume
+                ? "Продолжить загрузку"
+                : `Загрузить историю с ${historyFrom.split("-").reverse().join(".")}`}
           </button>
         )}
       </div>

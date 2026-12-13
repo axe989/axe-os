@@ -17,13 +17,14 @@ import DateRangeFilter from "@/components/dashboard/DateRangeFilter";
 import OrderHistory from "@/components/dashboard/OrderHistory";
 import SyncKaspiButton from "../orders/SyncKaspiButton";
 import { ordersHref, resolveDateRange, type DateRangeSearchParams } from "@/lib/dashboard/date-range";
+import { kaspiHistoryStart } from "@/lib/integrations/kaspi/history";
 import { getDashboardData, getTransitTotals } from "@/lib/dashboard/queries";
 import { formatMoney, formatPercent } from "@/lib/orders/format";
 
 export const dynamic = "force-dynamic";
 
 type DashboardPageProps = {
-  searchParams: Promise<DateRangeSearchParams>;
+  searchParams: Promise<DateRangeSearchParams & { historyFrom?: string | string[] }>;
 };
 
 function DateRangeBar() {
@@ -68,7 +69,7 @@ export default async function DashboardPage({
               Аналитика по товарам и брендам
             </Link>
           </div>
-          <SyncKaspiButton showHistory />
+          <SyncKaspiButton showHistory historyFrom={kaspiHistoryStart(params.historyFrom)} />
         </div>
       </section>
 
