@@ -36,7 +36,11 @@ export default function DateRangeFilter() {
   }
 
   function applyPreset(presetKey: string) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("page");
+    params.delete("from");
+    params.delete("to");
+    params.delete("preset");
 
     params.set("preset", presetKey);
 
@@ -50,7 +54,11 @@ export default function DateRangeFilter() {
       return;
     }
 
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("page");
+    params.delete("from");
+    params.delete("to");
+    params.delete("preset");
 
     params.set("from", fromInput);
     params.set("to", toInput);
@@ -65,10 +73,10 @@ export default function DateRangeFilter() {
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex items-center gap-1.5 text-sm font-medium text-slate-500">
           <Calendar size={16} />
-          {new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" }).format(
+          {new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "Asia/Almaty" }).format(
             current.from,
           )}{" "}
-          – {new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" }).format(
+          – {new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "Asia/Almaty" }).format(
             current.to,
           )}
         </span>

@@ -1,89 +1,81 @@
-export type DateRangePresetKey = "today" | "7d" | "14d" | "30d" | "custom";
-
 export type DateRange = {
   from: Date;
   to: Date;
-  preset: DateRangePresetKey;
+  preset: string;
 };
 
 export type DateRangeSearchParams = {
-  from?: string;
-  to?: string;
-  preset?: string;
+  from?: string | string[];
+  to?: string | string[];
+  preset?: string | string[];
 };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const HISTORY_START = "2026-01-01";
+export const DAY_MS = 86_400_000;
 
-const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-export const DATE_RANGE_PRESETS: {
-  key: Exclude<DateRangePresetKey, "custom">;
-  label: string;
-  days: number;
-}[] = [
+export const DATE_RANGE_PRESETS = [
+  { key: "since2026", label: "С начала 2026", days: null },
   { key: "today", label: "Сегодня", days: 0 },
   { key: "7d", label: "7 дней", days: 6 },
   { key: "14d", label: "14 дней", days: 13 },
   { key: "30d", label: "30 дней", days: 29 },
 ];
 
-const DEFAULT_PRESET = DATE_RANGE_PRESETS[2]; // 14 days, matches the Kaspi sync window
+const almatyDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Almaty",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
-function toDateOnly(value: string): Date | null {
-  if (!DATE_ONLY_PATTERN.test(value)) {
+export function formatDateInput(date: Date): string {
+  return almatyDate.format(date);
+}
+
+export function parseAlmatyDate(value: unknown): Date | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return null;
   }
 
-  const date = new Date(`${value}T00:00:00.000Z`);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function startOfDay(date: Date): Date {
-  const result = new Date(date);
-
-  result.setUTCHours(0, 0, 0, 0);
-
-  return result;
-}
-
-function endOfDay(date: Date): Date {
-  const result = new Date(date);
-
-  result.setUTCHours(23, 59, 59, 999);
-
-  return result;
+  const date = new Date(`${value}T00:00:00+05:00`);
+  return Number.isFinite(date.getTime()) && formatDateInput(date) === value
+    ? date
+    : null;
 }
 
 export function resolveDateRange(
-  searchParams: DateRangeSearchParams,
+  params: DateRangeSearchParams,
+  now = new Date(),
 ): DateRange {
-  const fromParam = searchParams.from ? toDateOnly(searchParams.from) : null;
-  const toParam = searchParams.to ? toDateOnly(searchParams.to) : null;
+  const from = parseAlmatyDate(params.from);
+  const to = parseAlmatyDate(params.to);
 
-  if (fromParam && toParam) {
-    const [start, end] =
-      fromParam.getTime() <= toParam.getTime()
-        ? [fromParam, toParam]
-        : [toParam, fromParam];
-
-    return {
-      from: startOfDay(start),
-      to: endOfDay(end),
-      preset: "custom",
-    };
+  if (from && to) {
+    const start = from <= to ? from : to;
+    const end = from <= to ? to : from;
+    return { from: start, to: new Date(end.getTime() + DAY_MS - 1), preset: "custom" };
   }
 
-  const preset =
-    DATE_RANGE_PRESETS.find((item) => item.key === searchParams.preset) ??
-    DEFAULT_PRESET;
-
-  const to = endOfDay(new Date());
-  const from = startOfDay(new Date(to.getTime() - preset.days * DAY_MS));
-
-  return { from, to, preset: preset.key };
+  const preset = DATE_RANGE_PRESETS.find((item) => item.key === params.preset)
+    ?? DATE_RANGE_PRESETS[0];
+  const today = parseAlmatyDate(formatDateInput(now))!;
+  return {
+    from: preset.days === null
+      ? parseAlmatyDate(HISTORY_START)!
+      : new Date(today.getTime() - preset.days * DAY_MS),
+    to: new Date(today.getTime() + DAY_MS - 1),
+    preset: preset.key,
+  };
 }
 
-export function formatDateInput(date: Date): string {
-  return date.toISOString().slice(0, 10);
+export function ordersHref(
+  range: Pick<DateRange, "from" | "to"> | null,
+  filters: Record<string, string> = {},
+) {
+  const params = new URLSearchParams(filters);
+  if (range) {
+    params.set("from", formatDateInput(range.from));
+    params.set("to", formatDateInput(range.to));
+  }
+  return params.size ? `/orders?${params}` : "/orders";
 }

@@ -1,11 +1,19 @@
 import { NextResponse } from "next/server";
+import { resolveDateRange } from "@/lib/dashboard/date-range";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
-export async function GET() {
+const PAGE_SIZE = 100;
+
+export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const page = Number(params.get("page") ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) {
+    return NextResponse.json({ success: false, error: "Некорректный номер страницы" }, { status: 400 });
+  }
   try {
     const supabase = createSupabaseAdminClient();
 
-    const { data, error, count } = await supabase
+    let query = supabase
       .from("sales_orders")
       .select(
         `
@@ -20,9 +28,18 @@ export async function GET() {
         `,
         { count: "exact" },
       )
-      .eq("sales_channel", "kaspi")
-      .order("order_date", { ascending: false })
-      .limit(100);
+      .eq("sales_channel", "kaspi");
+    if (params.has("from") || params.has("to")) {
+      const range = resolveDateRange({
+        from: params.get("from") ?? undefined,
+        to: params.get("to") ?? undefined,
+      });
+      query = query.gte("order_date", range.from.toISOString())
+        .lte("order_date", range.to.toISOString());
+    }
+    const offset = (page - 1) * PAGE_SIZE;
+    const { data, error, count } = await query.order("order_date", { ascending: false })
+      .order("id", { ascending: false }).range(offset, offset + PAGE_SIZE - 1);
 
     if (error) {
       throw new Error(error.message);
@@ -32,6 +49,8 @@ export async function GET() {
       success: true,
       count: count ?? data?.length ?? 0,
       orders: data ?? [],
+      page,
+      pageSize: PAGE_SIZE,
     });
   } catch (error) {
     const message =

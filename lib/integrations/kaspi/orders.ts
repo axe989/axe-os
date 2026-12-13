@@ -55,27 +55,31 @@ export async function getAllKaspiOrdersByState(
   dateFrom?: Date,
   dateTo?: Date,
 ): Promise<KaspiOrder[]> {
-  const firstPage = await getKaspiOrders({
-    page: 0,
-    pageSize: 100,
-    state,
-    dateFrom,
-    dateTo,
-  });
+  const orders: KaspiOrder[] = [];
+  const seen = new Set<string>();
+  const pageSize = 100;
 
-  const orders = [...firstPage.data];
-  const pageCount = firstPage.meta?.pageCount ?? 1;
+  for (let page = 0; ; page += 1) {
+    const response = await getKaspiOrders({ page, pageSize, state, dateFrom, dateTo });
+    const pageCount = response.meta?.pageCount
+      ?? (response.meta?.totalCount === undefined
+        ? undefined
+        : Math.ceil(response.meta.totalCount / pageSize));
 
-  for (let page = 1; page < pageCount; page += 1) {
-    const response = await getKaspiOrders({
-      page,
-      pageSize: 100,
-      state,
-      dateFrom,
-      dateTo,
-    });
+    const previousCount = orders.length;
+    for (const order of response.data) {
+      if (!seen.has(order.id)) {
+        seen.add(order.id);
+        orders.push(order);
+      }
+    }
 
-    orders.push(...response.data);
+    if (pageCount !== undefined ? page + 1 >= pageCount : response.data.length < pageSize) {
+      break;
+    }
+    if (orders.length === previousCount || page >= 1000) {
+      throw new Error(`Неполный ответ Kaspi для состояния ${state}`);
+    }
   }
 
   return orders;

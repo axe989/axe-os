@@ -2,67 +2,102 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { kaspiHistoryWindows, type HistoryWindow } from "@/lib/integrations/kaspi/history";
 
 type SyncResult = {
   success: boolean;
   received?: number;
   saved?: number;
-  syncedAt?: string;
   error?: string;
 };
 
-export default function SyncKaspiButton() {
-  const router = useRouter();
+type HistoryProgress = {
+  windows: HistoryWindow[];
+  completed: number;
+  saved: number;
+};
 
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+async function requestSync(window?: HistoryWindow) {
+  const params = window ? "?" + new URLSearchParams(window) : "";
+  const response = await fetch("/api/kaspi/sync" + params, {
+    method: "POST",
+    credentials: "same-origin",
+  });
+
+  if (response.redirected) throw new Error("Войдите в AXE OS и повторите загрузку");
+  const result = await response.json().catch(() => null) as SyncResult | null;
+  if (!response.ok || !result?.success) {
+    throw new Error(result?.error ?? "Ошибка синхронизации Kaspi");
+  }
+  return result;
+}
+
+export default function SyncKaspiButton({ showHistory = false }: { showHistory?: boolean }) {
+  const router = useRouter();
+  const [loading, setLoading] = useState<"recent" | "history" | null>(null);
+  const [message, setMessage] = useState("");
+  const [history, setHistory] = useState<HistoryProgress | null>(null);
+  const canResume = history !== null && history.completed < history.windows.length;
 
   async function handleSync() {
-    setLoading(true);
-    setMessage(null);
-
+    setLoading("recent");
+    setMessage("");
     try {
-      const response = await fetch("/api/kaspi/sync", {
-        method: "POST",
-        credentials: "same-origin",
-      });
-
-      const result = (await response.json()) as SyncResult;
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.error ?? "Ошибка синхронизации Kaspi");
-      }
-
-      setMessage(
-        `Получено: ${result.received ?? 0}, сохранено: ${result.saved ?? 0}`,
-      );
-
+      const result = await requestSync();
+      setMessage(`Получено ${result.received ?? 0}, сохранено ${result.saved ?? 0}`);
       router.refresh();
     } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Неизвестная ошибка синхронизации",
-      );
+      setMessage(error instanceof Error ? error.message : "Ошибка синхронизации Kaspi");
     } finally {
-      setLoading(false);
+      setLoading(null);
+    }
+  }
+
+  async function handleHistory() {
+    let progress = canResume && history
+      ? history
+      : { windows: kaspiHistoryWindows(), completed: 0, saved: 0 };
+    setHistory(progress);
+    setLoading("history");
+
+    try {
+      while (progress.completed < progress.windows.length) {
+        const window = progress.windows[progress.completed];
+        setMessage(`Загружаю ${window.from} — ${window.to}. Период ${progress.completed + 1} из ${progress.windows.length}.`);
+        const result = await requestSync(window);
+        progress = {
+          ...progress,
+          completed: progress.completed + 1,
+          saved: progress.saved + (result.saved ?? 0),
+        };
+        setHistory(progress);
+      }
+      setMessage(`История обновлена. Обработано записей ${progress.saved}.`);
+    } catch (error) {
+      const window = progress.windows[progress.completed];
+      const detail = error instanceof Error ? error.message : "Ошибка синхронизации Kaspi";
+      setMessage(`Загрузка остановилась на ${window.from} — ${window.to}. ${detail}`);
+    } finally {
+      setLoading(null);
+      router.refresh();
     }
   }
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={handleSync}
-        disabled={loading}
-        className="api-link"
-      >
-        {loading ? "Синхронизация..." : "Обновить из Kaspi"}
-      </button>
-
-      {message ? (
-        <p style={{ marginTop: 8, fontSize: 13 }}>{message}</p>
-      ) : null}
+    <div className="min-w-0">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={handleSync} disabled={loading !== null} className="api-link">
+          {loading === "recent" ? "Синхронизация…" : "Обновить из Kaspi"}
+        </button>
+        {showHistory && (
+          <button type="button" onClick={handleHistory} disabled={loading !== null} className="api-link">
+            {loading === "history"
+              ? "Загрузка истории…"
+              : canResume ? "Продолжить загрузку" : "Загрузить историю с 01.01.2026"}
+          </button>
+        )}
+      </div>
+      {message && <p className="mt-2 break-words text-sm text-slate-600" role="status">{message}</p>}
     </div>
   );
 }
