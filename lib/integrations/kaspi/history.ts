@@ -1,12 +1,19 @@
 import { DAY_MS, formatDateInput, HISTORY_START, parseAlmatyDate } from "../../dashboard/date-range";
 
-const WINDOW_DAYS = 14;
+const WINDOW_DAYS = 7;
+const API_MAX_WINDOW_DAYS = 14;
 
 export type HistoryWindow = { from: string; to: string };
 
-export function kaspiHistoryWindows(now = new Date()): HistoryWindow[] {
+export function kaspiHistoryStart(value: unknown, now = new Date()): string {
+  const date = parseAlmatyDate(value);
+  if (!date || date < parseAlmatyDate(HISTORY_START)! || date > now) return HISTORY_START;
+  return formatDateInput(date);
+}
+
+export function kaspiHistoryWindows(now = new Date(), startOn = HISTORY_START): HistoryWindow[] {
   const today = parseAlmatyDate(formatDateInput(now))!.getTime();
-  const start = parseAlmatyDate(HISTORY_START)!.getTime();
+  const start = parseAlmatyDate(kaspiHistoryStart(startOn, now))!.getTime();
   const windows: HistoryWindow[] = [];
 
   for (let from = start; from <= today; from += WINDOW_DAYS * DAY_MS) {
@@ -26,7 +33,7 @@ export function parseKaspiHistoryWindow(
   if (
     !dateFrom || !lastDay || dateFrom > lastDay || dateFrom > now ||
     dateFrom < parseAlmatyDate(HISTORY_START)! || formatDateInput(lastDay) > formatDateInput(now) ||
-    lastDay.getTime() - dateFrom.getTime() >= WINDOW_DAYS * DAY_MS
+    lastDay.getTime() - dateFrom.getTime() >= API_MAX_WINDOW_DAYS * DAY_MS
   ) {
     return null;
   }
